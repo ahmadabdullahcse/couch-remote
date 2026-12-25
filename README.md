@@ -110,6 +110,7 @@ src/components/pairing.tsx desktop pairing page
 - **Phone can't connect:** make sure both are on the same Wi-Fi, and allow Node.js through your firewall when Windows or macOS asks. Some guest or office networks block devices from seeing each other.
 - **Play/pause does nothing on Mac:** grant Accessibility (see above) and restart.
 - **Seek does nothing:** seek uses the arrow keys, so the video's window has to be in front.
+- **`Failed to load SWC binary for win32/x64`:** Next.js's compiler didn't install or can't be opened. Delete the `node_modules` and `.next` folders and run `start-windows.bat` again. Don't copy `node_modules` from another computer. If it still fails, keep the project outside OneDrive-synced folders (Desktop and Documents often are) and make sure your antivirus isn't blocking files in `node_modules\@next`.
 
 ## License
 

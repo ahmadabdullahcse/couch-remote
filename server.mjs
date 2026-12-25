@@ -9,6 +9,7 @@ import { createServer } from "node:http";
 import { networkInterfaces } from "node:os";
 import next from "next";
 import QRCode from "qrcode";
+import { lanAddresses } from "./lan.mjs";
 
 const dev = process.argv.includes("--dev");
 const shouldOpen = !process.argv.includes("--no-open");
@@ -20,21 +21,6 @@ const config = existsSync(CONFIG) ? JSON.parse(readFileSync(CONFIG, "utf8")) : {
 if (process.argv.includes("--new-token") || !config.token) {
   config.token = randomBytes(12).toString("base64url");
   writeFileSync(CONFIG, JSON.stringify(config, null, 2));
-}
-
-// ---- Find this computer's address on the local network (skipping VPN/VM adapters).
-function lanAddresses() {
-  const skip = /vEthernet|VirtualBox|VMware|docker|utun|bridge|WSL|Hyper-V|tailscale|zerotier|awdl|llw/i;
-  const found = [];
-  for (const [name, addrs] of Object.entries(networkInterfaces())) {
-    if (skip.test(name)) continue;
-    for (const a of addrs ?? []) {
-      if (a.family === "IPv4" && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address)) {
-        found.push(a.address);
-      }
-    }
-  }
-  return found;
 }
 
 // ---- macOS: build the native key-press helper once, so the first tap isn't slow.
@@ -52,7 +38,7 @@ if (process.platform === "darwin") {
   }
 }
 
-const ips = lanAddresses();
+const ips = lanAddresses(networkInterfaces());
 const pairUrl = (ip) => `http://${ip}:${port}/?t=${config.token}`;
 process.env.COUCH_TOKEN = config.token;
 process.env.COUCH_PAIR_URLS = JSON.stringify(ips.map(pairUrl));
