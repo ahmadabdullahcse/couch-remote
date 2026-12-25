@@ -13,8 +13,9 @@
 ![Linux](https://img.shields.io/badge/Linux-experimental-f5c211?logo=linux&logoColor=black)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-<!-- Add a screenshot or GIF of the phone remote here: docs/screenshot.png -->
-<img width="917" height="1600" alt="WhatsApp Image 2026-12-26 at 01 21 41" src="https://github.com/user-attachments/assets/d11bf98d-d894-4acb-a82f-f52ef1923cc2" />
+<br />
+<img width="280" alt="Couch Remote running on a phone: big play/pause button, seek, volume and track controls" src="https://github.com/user-attachments/assets/d11bf98d-d894-4acb-a82f-f52ef1923cc2" />
+
 </div>
 
 ## Why
