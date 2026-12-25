@@ -9,7 +9,7 @@ function rank(name, address) {
   // Windows Mobile Hotspot / Internet Connection Sharing always uses 192.168.137.x on adapters
   // named "Local Area Connection* N". Only phones on the laptop's own hotspot can use it.
   if (address.startsWith("192.168.137.") || /Local Area Connection\*|Bluetooth/i.test(name)) return 3;
-  if (/wi-?fi|wlan|wireless|^en0$/i.test(name)) return 0; // Wi-Fi (Windows "Wi-Fi", Linux "wlan0"/"wlp2s0", Mac "en0")
+  if (/wi-?fi|wireless|^wl|^en0$/i.test(name)) return 0; // Wi-Fi (Windows "Wi-Fi", Linux "wlan0"/"wlp2s0", Mac "en0")
   if (/ethernet|^eth\d|^en/i.test(name)) return 1;      // wired
   return 2;
 }

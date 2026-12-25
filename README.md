@@ -6,6 +6,7 @@
 
 **Turn your phone into a remote for your computer.** Play, pause, seek and change the volume from the couch: no app to install, no account, no cloud.
 
+[![CI](https://github.com/ahmadabdullahcse/couch-remote/actions/workflows/ci.yml/badge.svg)](https://github.com/ahmadabdullahcse/couch-remote/actions/workflows/ci.yml)
 ![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=nextdotjs)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)
 ![macOS](https://img.shields.io/badge/macOS-supported-555?logo=apple)
@@ -74,12 +75,12 @@ Install `playerctl` (play/pause, seek, tracks) and `pactl` (volume; part of Puls
 flowchart LR
   phone["📱 Phone browser<br/>remote UI"] -- "Wi-Fi · POST /api/action<br/>+ pairing token" --> server["server.mjs<br/>Next.js on your LAN"]
   server --> control["src/lib/control.ts"]
-  control -- macOS --> mac["drivers/mac.js<br/>(JXA)"]
+  control -- macOS --> mac["drivers/mac-keys.swift (keys)<br/>drivers/mac.js (volume)"]
   control -- Windows --> win["drivers/windows.ps1<br/>(PowerShell + C#)"]
   control -- Linux --> linux["playerctl + pactl"]
 ```
 
-- **macOS:** a JavaScript for Automation script posts real media-key events through Cocoa and reads/sets the volume. Nothing to compile.
+- **macOS:** a tiny Swift helper, built automatically on first start, posts real media-key events (JavaScript for Automation can't: macOS silently drops them). A JXA script reads and sets the volume.
 - **Windows:** one long-running PowerShell process uses `user32` media keys and the Core Audio API for exact volume.
 - **Pairing:** on first run the server makes a random key and saves it in `.couch-remote.json`. The QR code carries it, the phone stores it, and every API call must include it. Requests from the computer itself are always allowed. Run `node server.mjs --new-token` to unpair every phone.
 
@@ -87,13 +88,16 @@ flowchart LR
 
 ```
 server.mjs                 custom Next.js server: LAN binding, pairing, terminal QR
-drivers/mac.js             macOS driver (JXA)
+lan.mjs                    picks the Wi-Fi address that goes into the QR code
+drivers/mac-keys.swift     macOS media keys (native, built on first start)
+drivers/mac.js             macOS volume (JXA)
 drivers/windows.ps1        Windows driver (PowerShell + C#)
 src/lib/control.ts         picks the driver for the current OS
 src/lib/auth.ts            pairing-token check
 src/app/api/*/route.ts     status, action and pairing endpoints
 src/components/remote.tsx  phone remote UI
 src/components/pairing.tsx desktop pairing page
+tests/                     unit, smoke, Windows-driver and Linux end-to-end tests
 ```
 
 ## Options
@@ -104,6 +108,19 @@ src/components/pairing.tsx desktop pairing page
 | `node server.mjs --no-open`     | don't open the pairing page        |
 | `node server.mjs --new-token`   | make a new pairing key             |
 | `npm run dev`                   | development mode with hot reload   |
+
+## Tests
+
+Every push runs [CI](.github/workflows/ci.yml) on Linux, macOS and Windows:
+
+| Test | What it checks |
+| ---- | -------------- |
+| `npm test` | unit tests for picking the right network address |
+| `npm run test:smoke` | starts the real server: every page and endpoint, and that unpaired devices are refused |
+| `tests/windows-driver.ps1` | the Windows driver compiles and answers every command |
+| `tests/linux-e2e.sh` | real PulseAudio and a real media player (mpv): presses every button and checks play state, position and volume |
+
+CI can't hear speakers or grant macOS permissions, so before a release also try the buttons on a real computer.
 
 ## Troubleshooting
 

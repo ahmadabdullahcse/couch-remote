@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build & test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type-check
+        run: npx tsc --noEmit
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Smoke test (real server, all endpoints, pairing security)
+        run: node tests/smoke.mjs
+
+      - name: macOS driver
+        if: runner.os == 'macOS'
+        run: |
+          swiftc -O drivers/mac-keys.swift -o "$RUNNER_TEMP/mac-keys"
+          # 2 = unknown command, 3 = no Accessibility permission (normal on CI). Anything else is a bug.
+          set +e; "$RUNNER_TEMP/mac-keys" not-a-command; code=$?; set -e
+          echo "mac-keys exit code: $code"
+          [ "$code" -eq 2 ] || [ "$code" -eq 3 ]
+          osascript -l JavaScript drivers/mac.js status | tee "$RUNNER_TEMP/status.json"
+          node -e 'const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); if (!("needsPermission" in s)) process.exit(1)' "$RUNNER_TEMP/status.json"
+
+      - name: Windows driver
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/windows-driver.ps1
+
+  linux-e2e:
+    name: Linux end-to-end (PulseAudio + MPRIS player)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install audio + media player tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils playerctl mpv mpv-mpris dbus jq
+      - run: npm ci
+      - run: npm run build
+      - name: Press every button and check the result
+        run: dbus-run-session -- bash tests/linux-e2e.sh
