@@ -1,0 +1,115 @@
+<div align="center">
+
+<img src="public/icon.svg" width="88" alt="Couch Remote icon" />
+
+# Couch Remote
+
+**Turn your phone into a remote for your computer.** Play, pause, seek and change the volume from the couch: no app to install, no account, no cloud.
+
+![Next.js](https://img.shields.io/badge/Next.js-16-black?logo=nextdotjs)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)
+![macOS](https://img.shields.io/badge/macOS-supported-555?logo=apple)
+![Windows](https://img.shields.io/badge/Windows-supported-0078d4?logo=windows)
+![Linux](https://img.shields.io/badge/Linux-experimental-f5c211?logo=linux&logoColor=black)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+
+<!-- Add a screenshot or GIF of the phone remote here: docs/screenshot.png -->
+
+</div>
+
+## Why
+
+You're lying in bed watching a movie on your laptop through the speakers. To pause it, you have to get up and walk to the keyboard. Earbuds have a pause button, but speakers don't.
+
+Couch Remote runs a tiny server on your computer. Scan a QR code with your phone and you have a remote.
+
+## Features
+
+- ⏯️ **Play / pause** with the system media key, so it works with whatever is playing (YouTube, Netflix, VLC, IINA, Spotify, Apple Music, QuickTime…) even when that window isn't in front
+- ⏪ **Seek** back and forward
+- 🔊 **Volume** slider, step buttons and mute
+- ⏭️ **Previous / next track**
+- 📱 **Nothing to install on the phone**: it's a web app you can add to your home screen
+- 🔒 **Paired with a QR code**: other people on your Wi-Fi can't control your computer
+- 💻 **macOS, Windows and Linux**
+
+## Quick start
+
+You need [Node.js](https://nodejs.org) 20.9 or newer on the computer.
+
+```bash
+git clone https://github.com/ahmadabdullahcse/couch-remote.git
+cd couch-remote
+```
+
+Then double-click the launcher for your system:
+
+| System  | Launcher             |
+| ------- | -------------------- |
+| macOS   | `start-mac.command`  |
+| Windows | `start-windows.bat`  |
+| Linux   | `./start-linux.sh`   |
+
+Or run it from a terminal:
+
+```bash
+npm run setup   # install + build, once
+npm start       # run it
+```
+
+A pairing page opens in your browser and a QR code appears in the terminal. **Scan it with your phone's camera** (phone and computer on the same Wi-Fi), then use **Add to Home Screen** so it opens like an app.
+
+### One-time setup on macOS
+
+macOS asks before an app can press keys. The first time you tap play/pause, allow the app you started Couch Remote from (e.g. **Terminal**) in **System Settings → Privacy & Security → Accessibility**, then restart Couch Remote. Volume works without this.
+
+### Linux
+
+Install `playerctl` (play/pause, seek, tracks) and `pactl` (volume; part of PulseAudio or `pipewire-pulse`).
+
+## How it works
+
+```mermaid
+flowchart LR
+  phone["📱 Phone browser<br/>remote UI"] -- "Wi-Fi · POST /api/action<br/>+ pairing token" --> server["server.mjs<br/>Next.js on your LAN"]
+  server --> control["src/lib/control.ts"]
+  control -- macOS --> mac["drivers/mac.js<br/>(JXA)"]
+  control -- Windows --> win["drivers/windows.ps1<br/>(PowerShell + C#)"]
+  control -- Linux --> linux["playerctl + pactl"]
+```
+
+- **macOS:** a JavaScript for Automation script posts real media-key events through Cocoa and reads/sets the volume. Nothing to compile.
+- **Windows:** one long-running PowerShell process uses `user32` media keys and the Core Audio API for exact volume.
+- **Pairing:** on first run the server makes a random key and saves it in `.couch-remote.json`. The QR code carries it, the phone stores it, and every API call must include it. Requests from the computer itself are always allowed. Run `node server.mjs --new-token` to unpair every phone.
+
+## Project structure
+
+```
+server.mjs                 custom Next.js server: LAN binding, pairing, terminal QR
+drivers/mac.js             macOS driver (JXA)
+drivers/windows.ps1        Windows driver (PowerShell + C#)
+src/lib/control.ts         picks the driver for the current OS
+src/lib/auth.ts            pairing-token check
+src/app/api/*/route.ts     status, action and pairing endpoints
+src/components/remote.tsx  phone remote UI
+src/components/pairing.tsx desktop pairing page
+```
+
+## Options
+
+| Command                         | What it does                       |
+| ------------------------------- | ---------------------------------- |
+| `PORT=4000 npm start`           | use another port                   |
+| `node server.mjs --no-open`     | don't open the pairing page        |
+| `node server.mjs --new-token`   | make a new pairing key             |
+| `npm run dev`                   | development mode with hot reload   |
+
+## Troubleshooting
+
+- **Phone can't connect:** make sure both are on the same Wi-Fi, and allow Node.js through your firewall when Windows or macOS asks. Some guest or office networks block devices from seeing each other.
+- **Play/pause does nothing on Mac:** grant Accessibility (see above) and restart.
+- **Seek does nothing:** seek uses the arrow keys, so the video's window has to be in front.
+
+## License
+
+[MIT](LICENSE)
