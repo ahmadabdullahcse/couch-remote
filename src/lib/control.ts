@@ -108,22 +108,30 @@ function windows(action: Action, value?: number): Promise<DriverStatus> {
 async function linux(action: Action, value?: number): Promise<DriverStatus> {
   const sink = "@DEFAULT_SINK@";
   const quiet = (cmd: string, args: string[]) => run(cmd, args).catch(() => undefined);
+  const readVolume = async () => {
+    const pct = (await quiet("pactl", ["get-sink-volume", sink]))?.stdout.match(/(\d+)%/);
+    return pct ? Number(pct[1]) : null;
+  };
+  // PulseAudio/PipeWire allow boosting past 100% (distorts), so always set an absolute, capped level.
+  const setVolume = async (v: number) => {
+    await quiet("pactl", ["set-sink-volume", sink, `${Math.max(0, Math.min(100, v))}%`]);
+    await quiet("pactl", ["set-sink-mute", sink, "0"]);
+  };
   switch (action) {
     case "playpause": await quiet("playerctl", ["play-pause"]); break;
     case "next": await quiet("playerctl", ["next"]); break;
     case "prev": await quiet("playerctl", ["previous"]); break;
     case "back": await quiet("playerctl", ["position", "10-"]); break;
     case "forward": await quiet("playerctl", ["position", "10+"]); break;
-    case "volup": await quiet("pactl", ["set-sink-volume", sink, "+6%"]); break;
-    case "voldown": await quiet("pactl", ["set-sink-volume", sink, "-6%"]); break;
-    case "volume": await quiet("pactl", ["set-sink-volume", sink, `${value}%`]); break;
+    case "volup": await setVolume(Math.min(100, (await readVolume()) ?? 0) + 6); break;
+    case "voldown": await quiet("pactl", ["set-sink-volume", sink, `${Math.max(0, Math.min(100, (await readVolume()) ?? 0) - 6)}%`]); break;
+    case "volume": await setVolume(value ?? 0); break;
     case "mute": await quiet("pactl", ["set-sink-mute", sink, "toggle"]); break;
   }
-  const vol = await quiet("pactl", ["get-sink-volume", sink]);
+  const volume = await readVolume();
   const mute = await quiet("pactl", ["get-sink-mute", sink]);
-  const pct = vol?.stdout.match(/(\d+)%/);
   return {
-    volume: pct ? Math.min(100, Number(pct[1])) : null,
+    volume: volume === null ? null : Math.min(100, volume),
     muted: mute ? /yes/.test(mute.stdout) : null,
     needsPermission: false,
   };
