@@ -71,8 +71,10 @@ jobs:
       - name: Install audio + media player tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils playerctl mpv mpv-mpris dbus jq
+          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils playerctl mpv mpv-mpris dbus libglib2.0-bin jq
       - run: npm ci
       - run: npm run build
-      - name: Press every button and check the result
+      - name: Press every button and check the result (with playerctl)
         run: dbus-run-session -- bash tests/linux-e2e.sh
+      - name: Same, without playerctl (fresh Ubuntu install; uses gdbus)
+        run: WITHOUT_PLAYERCTL=1 dbus-run-session -- bash tests/linux-e2e.sh

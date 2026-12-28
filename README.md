@@ -67,7 +67,7 @@ macOS asks before an app can press keys. The first time you tap play/pause, allo
 
 ### Linux
 
-Install `playerctl` (play/pause, seek, tracks) and `pactl` (volume; part of PulseAudio or `pipewire-pulse`).
+Works out of the box on most desktops: media controls talk to players (YouTube in Chrome or Firefox, Spotify, VLC…) through `playerctl` if installed, otherwise `gdbus`, and volume uses `pactl` (part of PulseAudio or `pipewire-pulse`). Start Couch Remote from a terminal inside your desktop session, not over SSH or with `sudo`.
 
 ## How it works
 

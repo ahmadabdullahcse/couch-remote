@@ -4,7 +4,17 @@
 #
 # Needs: pulseaudio pulseaudio-utils playerctl mpv mpv-mpris dbus jq python3, and a built app.
 # Run from the project folder:  dbus-run-session -- bash tests/linux-e2e.sh
+# With WITHOUT_PLAYERCTL=1 the server can't see playerctl (like a fresh Ubuntu install), so it
+# must fall back to gdbus. The test itself still uses playerctl to check the results.
 set -u
+SERVER_PATH=$PATH
+if [ "${WITHOUT_PLAYERCTL:-}" = 1 ]; then
+  mkdir -p /tmp/no-playerctl
+  for f in /usr/bin/* /bin/*; do [ "$(basename "$f")" = playerctl ] || ln -sf "$f" /tmp/no-playerctl/ 2>/dev/null; done
+  SERVER_PATH=$(echo "$PATH" | tr ':' '\n' | grep -vx -e /usr/bin -e /bin | paste -sd: -):/tmp/no-playerctl
+  echo "== server runs WITHOUT playerctl (gdbus fallback)"
+  PATH=$SERVER_PATH command -v playerctl >/dev/null && { echo "  could not hide playerctl"; exit 1; }
+fi
 PORT=${PORT:-3098}
 API="http://127.0.0.1:$PORT"
 pass=0; fail=0
@@ -26,7 +36,7 @@ for _ in $(seq 1 40); do playerctl status >/dev/null 2>&1 && break; sleep 0.25; 
 echo "  player: $(playerctl -l 2>&1), $(playerctl status 2>&1)"
 
 echo "== start server"
-PORT=$PORT node server.mjs --no-open >/tmp/couch-server.log 2>&1 &
+PATH=$SERVER_PATH PORT=$PORT node server.mjs --no-open >/tmp/couch-server.log 2>&1 &
 SERVER=$!
 trap 'kill $SERVER $MPV 2>/dev/null' EXIT
 for _ in $(seq 1 120); do curl -sf "$API/api/status" >/dev/null && break; sleep 0.5; done
@@ -72,8 +82,33 @@ check "back -10s" "$((p1 - p2))" "10"
 echo "== tracks and no player"
 check "next answers" "$(act '{"action":"next"}' | jq -r .platform)" "linux"
 check "prev answers" "$(act '{"action":"prev"}' | jq -r .platform)" "linux"
+
+echo "== several players: commands go to the one that's playing"
 kill $MPV; sleep 0.5
-check "play/pause with no player answers" "$(act '{"action":"playpause"}' | jq -r .platform)" "linux"
+# A paused player that playerctl lists first, then the one actually playing.
+mpv --no-video --ao=null --really-quiet --pause /tmp/couch-silence.wav & IDLE=$!
+for _ in $(seq 1 40); do [ "$(playerctl -l 2>/dev/null | wc -l)" -ge 1 ] && break; sleep 0.25; done
+mpv --no-video --ao=null --really-quiet /tmp/couch-silence.wav & MPV=$!
+for _ in $(seq 1 40); do [ "$(playerctl -l 2>/dev/null | wc -l)" -ge 2 ] && break; sleep 0.25; done
+FIRST=$(playerctl -l | head -1); SECOND=$(playerctl -l | sed -n 2p)
+echo "  $FIRST: $(playerctl -p "$FIRST" status), $SECOND: $(playerctl -p "$SECOND" status)"
+act '{"action":"playpause"}' >/dev/null; sleep 0.5
+check "playing player paused" "$(playerctl -p "$SECOND" status)" "Paused"
+check "idle player left alone" "$(playerctl -p "$FIRST" status)" "Paused"
+kill $IDLE $MPV; sleep 0.5
+
+echo "== problems are reported to the phone"
+R=$(act '{"action":"playpause"}')
+check "no player → clear message" "$(echo "$R" | jq -r '.error | test("No media player")')" "true"
+check "volume still works with no player" "$(act '{"action":"volume","value":30}' | api_vol)" "30"
+
+# Started outside the desktop session (e.g. over SSH): no D-Bus, so playerctl can't reach players.
+PATH=$SERVER_PATH PORT=$((PORT + 1)) env -u DBUS_SESSION_BUS_ADDRESS -u DISPLAY node server.mjs --no-open >/tmp/couch-server2.log 2>&1 &
+SERVER2=$!
+for _ in $(seq 1 120); do curl -sf "http://127.0.0.1:$((PORT + 1))/api/status" >/dev/null && break; sleep 0.5; done
+R=$(curl -s -X POST -H 'content-type: application/json' -d '{"action":"playpause"}' "http://127.0.0.1:$((PORT + 1))/api/action")
+check "no desktop session → clear message" "$(echo "$R" | jq -r '.error | test("desktop session")')" "true"
+kill $SERVER2
 
 echo; echo "RESULT: $pass passed, $fail failed"
 if [ "$fail" -gt 0 ]; then echo "== server log"; cat /tmp/couch-server.log; exit 1; fi

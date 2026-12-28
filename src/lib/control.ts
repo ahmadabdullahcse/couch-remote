@@ -103,30 +103,117 @@ function windows(action: Action, value?: number): Promise<DriverStatus> {
   return job;
 }
 
-/* -------------- Linux (experimental): playerctl + pactl -------------- */
+/* ------ Linux (experimental): MPRIS players via playerctl or gdbus, volume via pactl ------ */
+
+const NO_PLAYER =
+  "No media player found. Start playing something first. Browsers (YouTube etc.), Spotify and VLC work; mpv needs the mpv-mpris plugin.";
+
+/** Turns playerctl/gdbus/pactl failures into a message the phone can show. */
+function linuxError(cmd: string, e: NodeJS.ErrnoException & { stderr?: string }): Error {
+  const out = `${e.stderr ?? ""} ${e.message ?? ""}`;
+  if (e.code === "ENOENT") {
+    const pkg = cmd === "pactl" ? "pulseaudio-utils" : "playerctl";
+    return new Error(`"${cmd}" isn't installed on the computer. Install it (e.g. sudo apt install ${pkg}) and restart Couch Remote.`);
+  }
+  if (/No players found/i.test(out)) return new Error(NO_PLAYER);
+  if (/D-Bus|DBus|dbus/.test(out)) {
+    return new Error("Couch Remote can't reach the desktop session. Start it from a terminal inside your desktop, not over SSH or with sudo.");
+  }
+  return new Error(`${cmd} failed: ${out.trim() || "unknown error"}`);
+}
+
+const onPath = (cmd: string) =>
+  (process.env.PATH ?? "").split(path.delimiter).some((dir) => dir && existsSync(path.join(dir, cmd)));
+
+type MediaCommand = "playpause" | "next" | "prev" | "back" | "forward";
+type Player = { id: string; status: string };
+
+/**
+ * Talks to media players over MPRIS, the standard Linux media-control interface that browsers,
+ * Spotify, VLC etc. implement. Uses playerctl when installed; otherwise gdbus, which ships with
+ * practically every desktop (Ubuntu doesn't install playerctl by default).
+ */
+const mpris = {
+  playerctl: {
+    async list(): Promise<Player[]> {
+      const { stdout } = await run("playerctl", ["--all-players", "status", "--format", "{{playerInstance}}\t{{status}}"])
+        .catch((e) => { throw linuxError("playerctl", e); });
+      return stdout.trim().split("\n").filter(Boolean).map((line) => {
+        const [id, status] = line.split("\t");
+        return { id, status };
+      });
+    },
+    async send(id: string, command: MediaCommand) {
+      const args = { playpause: ["play-pause"], next: ["next"], prev: ["previous"], back: ["position", "10-"], forward: ["position", "10+"] }[command];
+      await run("playerctl", ["--player", id, ...args]).catch((e) => { throw linuxError("playerctl", e); });
+    },
+  },
+  gdbus: {
+    call(dest: string, objectPath: string, method: string, ...args: string[]) {
+      return run("gdbus", ["call", "--session", "--dest", dest, "--object-path", objectPath, "--method", method, ...args])
+        .catch((e) => { throw linuxError("gdbus", e); });
+    },
+    async list(): Promise<Player[]> {
+      const { stdout } = await this.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.ListNames");
+      const ids = [...stdout.matchAll(/'(org\.mpris\.MediaPlayer2\.[^']+)'/g)].map((m) => m[1]);
+      return Promise.all(ids.map(async (id) => {
+        const res = await this.call(id, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties.Get",
+          "org.mpris.MediaPlayer2.Player", "PlaybackStatus").catch(() => null);
+        return { id, status: res?.stdout.match(/'(\w+)'/)?.[1] ?? "Unknown" };
+      }));
+    },
+    async send(id: string, command: MediaCommand) {
+      const [method, ...args] = {
+        playpause: ["PlayPause"], next: ["Next"], prev: ["Previous"],
+        back: ["Seek", "int64 -10000000"], forward: ["Seek", "int64 10000000"], // microseconds
+      }[command];
+      await this.call(id, "/org/mpris/MediaPlayer2", `org.mpris.MediaPlayer2.Player.${method}`, ...args);
+    },
+  },
+};
+
+/**
+ * With several media players open (a browser tab, Spotify, ...), plain `playerctl` controls
+ * whichever it finds first, often a paused one. Send the command to the one that's playing.
+ */
+async function mediaCommand(command: MediaCommand) {
+  const backend = onPath("playerctl") ? mpris.playerctl : onPath("gdbus") ? mpris.gdbus : null;
+  if (!backend) {
+    throw new Error("Play/pause needs playerctl on the computer. Install it (e.g. sudo apt install playerctl) and restart Couch Remote.");
+  }
+  const players = await backend.list();
+  const pick =
+    players.find((p) => p.status === "Playing") ??
+    players.find((p) => p.id.endsWith("playerctld")) ?? // playerctld tracks the most recently active player
+    players.find((p) => p.status === "Paused") ??
+    players[0];
+  if (!pick) throw new Error(NO_PLAYER);
+  await backend.send(pick.id, command);
+}
 
 async function linux(action: Action, value?: number): Promise<DriverStatus> {
   const sink = "@DEFAULT_SINK@";
   const quiet = (cmd: string, args: string[]) => run(cmd, args).catch(() => undefined);
+  const loud = (cmd: string, args: string[]) => run(cmd, args).catch((e) => { throw linuxError(cmd, e); });
   const readVolume = async () => {
     const pct = (await quiet("pactl", ["get-sink-volume", sink]))?.stdout.match(/(\d+)%/);
     return pct ? Number(pct[1]) : null;
   };
   // PulseAudio/PipeWire allow boosting past 100% (distorts), so always set an absolute, capped level.
   const setVolume = async (v: number) => {
-    await quiet("pactl", ["set-sink-volume", sink, `${Math.max(0, Math.min(100, v))}%`]);
-    await quiet("pactl", ["set-sink-mute", sink, "0"]);
+    await loud("pactl", ["set-sink-volume", sink, `${Math.max(0, Math.min(100, v))}%`]);
+    await loud("pactl", ["set-sink-mute", sink, "0"]);
   };
   switch (action) {
-    case "playpause": await quiet("playerctl", ["play-pause"]); break;
-    case "next": await quiet("playerctl", ["next"]); break;
-    case "prev": await quiet("playerctl", ["previous"]); break;
-    case "back": await quiet("playerctl", ["position", "10-"]); break;
-    case "forward": await quiet("playerctl", ["position", "10+"]); break;
+    case "playpause":
+    case "next":
+    case "prev":
+    case "back":
+    case "forward": await mediaCommand(action); break;
     case "volup": await setVolume(Math.min(100, (await readVolume()) ?? 0) + 6); break;
-    case "voldown": await quiet("pactl", ["set-sink-volume", sink, `${Math.max(0, Math.min(100, (await readVolume()) ?? 0) - 6)}%`]); break;
+    case "voldown": await loud("pactl", ["set-sink-volume", sink, `${Math.max(0, Math.min(100, (await readVolume()) ?? 0) - 6)}%`]); break;
     case "volume": await setVolume(value ?? 0); break;
-    case "mute": await quiet("pactl", ["set-sink-mute", sink, "toggle"]); break;
+    case "mute": await loud("pactl", ["set-sink-mute", sink, "toggle"]); break;
   }
   const volume = await readVolume();
   const mute = await quiet("pactl", ["get-sink-mute", sink]);
