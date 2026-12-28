@@ -28,9 +28,11 @@ pos() { playerctl position | cut -d. -f1; }
 echo "== audio + media player"
 pulseaudio -D --exit-idle-time=-1 2>/dev/null; sleep 1
 pactl load-module module-null-sink sink_name=couch_test >/dev/null && pactl set-default-sink couch_test
-# 10 minutes of silence: a real file, so the player can seek both ways.
+# A 3-track playlist of 10 minutes of silence each: real files, so the player can seek both
+# ways and skip between tracks.
 python3 -c "import wave; w=wave.open('/tmp/couch-silence.wav','wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(bytes(8000*2*600)); w.close()"
-mpv --no-video --ao=pulse --really-quiet /tmp/couch-silence.wav &
+for n in 1 2 3; do cp /tmp/couch-silence.wav /tmp/couch-track$n.wav; done
+mpv --no-video --ao=pulse --really-quiet /tmp/couch-track1.wav /tmp/couch-track2.wav /tmp/couch-track3.wav &
 MPV=$!
 for _ in $(seq 1 40); do playerctl status >/dev/null 2>&1 && break; sleep 0.25; done
 echo "  player: $(playerctl -l 2>&1), $(playerctl status 2>&1)"
@@ -79,9 +81,13 @@ p2=$(pos)
 check "forward +10s" "$((p1 - p0))" "10"
 check "back -10s" "$((p1 - p2))" "10"
 
-echo "== tracks and no player"
-check "next answers" "$(act '{"action":"next"}' | jq -r .platform)" "linux"
-check "prev answers" "$(act '{"action":"prev"}' | jq -r .platform)" "linux"
+echo "== tracks"
+track() { playerctl metadata xesam:url 2>/dev/null | grep -o 'track[0-9]'; }
+check "on track 1" "$(track)" "track1"
+R=$(act '{"action":"next"}'); sleep 0.5
+check "next → track 2" "$(track)" "track2"; [ "$(track)" = track2 ] || echo "        reply: $R"
+R=$(act '{"action":"prev"}'); sleep 0.5
+check "previous → track 1" "$(track)" "track1"; [ "$(track)" = track1 ] || echo "        reply: $R"
 
 echo "== several players: commands go to the one that's playing"
 kill $MPV; sleep 0.5
@@ -100,14 +106,18 @@ kill $IDLE $MPV; sleep 0.5
 echo "== problems are reported to the phone"
 R=$(act '{"action":"playpause"}')
 check "no player → clear message" "$(echo "$R" | jq -r '.error | test("No media player")')" "true"
+echo "$R" | jq -e '.error | test("No media player")' >/dev/null || echo "        reply: $R"
 check "volume still works with no player" "$(act '{"action":"volume","value":30}' | api_vol)" "30"
 
-# Started outside the desktop session (e.g. over SSH): no D-Bus, so playerctl can't reach players.
-PATH=$SERVER_PATH PORT=$((PORT + 1)) env -u DBUS_SESSION_BUS_ADDRESS -u DISPLAY node server.mjs --no-open >/tmp/couch-server2.log 2>&1 &
+# Started outside the desktop session (e.g. over SSH without a login session): no D-Bus at all,
+# so players can't be reached. Hide every way to find a bus, including $XDG_RUNTIME_DIR/bus.
+mkdir -p /tmp/couch-empty-runtime && chmod 700 /tmp/couch-empty-runtime
+PATH=$SERVER_PATH PORT=$((PORT + 1)) XDG_RUNTIME_DIR=/tmp/couch-empty-runtime env -u DBUS_SESSION_BUS_ADDRESS -u DISPLAY node server.mjs --no-open >/tmp/couch-server2.log 2>&1 &
 SERVER2=$!
 for _ in $(seq 1 120); do curl -sf "http://127.0.0.1:$((PORT + 1))/api/status" >/dev/null && break; sleep 0.5; done
 R=$(curl -s -X POST -H 'content-type: application/json' -d '{"action":"playpause"}' "http://127.0.0.1:$((PORT + 1))/api/action")
-check "no desktop session → clear message" "$(echo "$R" | jq -r '.error | test("desktop session")')" "true"
+check "no desktop session → clear message" "$(echo "$R" | jq -r '.error | test("desktop session")')" "true" || true
+echo "$R" | jq -e '.error | test("desktop session")' >/dev/null || echo "        reply: $R"
 kill $SERVER2
 
 echo; echo "RESULT: $pass passed, $fail failed"
